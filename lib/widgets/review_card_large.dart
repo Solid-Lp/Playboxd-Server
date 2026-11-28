@@ -19,6 +19,9 @@ class ReviewCardLarge extends StatelessWidget {
   // Cor do avatar de quem escreveu (null = inicial no estilo padrão)
   final String? avatarColor;
 
+  // Toque no avatar ou no nome: abre o perfil de quem escreveu
+  final VoidCallback? onUserTap;
+
   const ReviewCardLarge({
 
     super.key,
@@ -34,6 +37,8 @@ class ReviewCardLarge extends StatelessWidget {
     this.libraryStatus,
 
     this.avatarColor,
+
+    this.onUserTap,
   });
 
   static const _statusStyles = {
@@ -118,9 +123,12 @@ class ReviewCardLarge extends StatelessWidget {
 
             children: [
 
-              UserAvatar(
-                username: username,
-                colorKey: avatarColor,
+              GestureDetector(
+                onTap: onUserTap,
+                child: UserAvatar(
+                  username: username,
+                  colorKey: avatarColor,
+                ),
               ),
 
               const SizedBox(width: 12),
@@ -134,17 +142,14 @@ class ReviewCardLarge extends StatelessWidget {
 
                   children: [
 
-                    Text(
-
-                      username,
-
-                      style:
-                          const TextStyle(
-
-                        color: Colors.white,
-
-                        fontWeight:
-                            FontWeight.bold,
+                    GestureDetector(
+                      onTap: onUserTap,
+                      child: Text(
+                        username,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
 

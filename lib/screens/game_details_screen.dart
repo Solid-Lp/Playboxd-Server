@@ -9,6 +9,7 @@ import '../widgets/game_details_header.dart';
 import '../widgets/refresh_error.dart';
 import '../widgets/review_card_large.dart';
 import '../screens/write_review_screen.dart';
+import 'public_profile_screen.dart';
 
 class GameDetailsScreen extends StatefulWidget {
 
@@ -374,6 +375,18 @@ class _GameDetailsScreenState extends State<GameDetailsScreen> {
           rating: double.tryParse(r['rating'].toString()) ?? 0,
           libraryStatus: r['library_status']?.toString(),
           avatarColor: r['avatar_color']?.toString(),
+          onUserTap: r['user_id'] is int
+                ? () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PublicProfileScreen(
+                          userId: r['user_id'],
+                          username: r['username']?.toString(),
+                          avatarColor: r['avatar_color']?.toString(),
+                        ),
+                      ),
+                    )
+                : null,
         );
       }).toList(),
     );

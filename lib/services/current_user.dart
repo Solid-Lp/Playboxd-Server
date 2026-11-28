@@ -10,14 +10,18 @@ class CurrentUser extends ChangeNotifier {
 
   String _username = '';
   String? _avatarColor;
+  bool _profilePublic = true;
 
   String get username => _username;
   String? get avatarColor => _avatarColor;
+  // false: outros jogadores veem só nome e avatar no perfil
+  bool get profilePublic => _profilePublic;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _username = prefs.getString('username') ?? '';
     _avatarColor = prefs.getString('avatar_color');
+    _profilePublic = prefs.getBool('profile_public') ?? true;
     notifyListeners();
   }
 
@@ -25,6 +29,7 @@ class CurrentUser extends ChangeNotifier {
   Future<void> setFromServer(Map<String, dynamic> user) async {
     await update(username: user['username']);
     await setAvatarColor(user['avatar_color']);
+    await setProfilePublic(user['profile_public'] != false);
   }
 
   Future<void> update({String? username}) async {
@@ -47,9 +52,17 @@ class CurrentUser extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setProfilePublic(bool value) async {
+    _profilePublic = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('profile_public', value);
+    notifyListeners();
+  }
+
   void clear() {
     _username = '';
     _avatarColor = null;
+    _profilePublic = true;
     notifyListeners();
   }
 }

@@ -1,5 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/api_service.dart';
+import '../services/session_store.dart';
 
 import '../services/app_settings.dart';
 import '../services/current_user.dart';
@@ -16,6 +22,38 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _settings = AppSettings();
+  bool _savingVisibility = false;
+
+  // Liga/desliga o perfil público no servidor; se falhar, a chave volta como estava
+  Future<void> _setProfilePublic(bool value) async {
+    if (_savingVisibility) return;
+    final previous = CurrentUser().profilePublic;
+    setState(() => _savingVisibility = true);
+    await CurrentUser().setProfilePublic(value);
+    try {
+      final token = await SessionStore.getToken();
+      final res = await http.patch(
+        Uri.parse('${ApiService.baseUrl}/profile/visibility'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'profile_public': value}),
+      );
+      final data = jsonDecode(res.body);
+      if (data['success'] != true) throw Exception(data['message'] ?? 'Erro');
+    } catch (e) {
+      debugPrint('Erro ao mudar visibilidade do perfil: $e');
+      await CurrentUser().setProfilePublic(previous);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Não foi possível mudar a visibilidade. Tente novamente.'),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _savingVisibility = false);
+    }
+  }
 
   String _username = '';
 
@@ -120,6 +158,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           textColor: text,
                           mutedColor: muted,
                           borderColor: border,
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        ListenableBuilder(
+                          listenable: CurrentUser(),
+                          builder: (context, _) => _buildToggleTile(
+                            icon: Icons.public,
+                            title: 'Perfil público',
+                            subtitle: 'Outros jogadores podem ver sua biblioteca e suas reviews no seu perfil. '
+                                'Suas reviews continuam aparecendo na página de cada jogo.',
+                            value: CurrentUser().profilePublic,
+                            onChanged: _setProfilePublic,
+                            cardColor: card,
+                            textColor: text,
+                            mutedColor: muted,
+                            borderColor: border,
+                            accentColor: accent,
+                          ),
                         ),
 
                         const SizedBox(height: 32),

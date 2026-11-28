@@ -248,6 +248,7 @@ function authResponse(user) {
       email: user.email,
       avatar_url: user.avatar_url,
       avatar_color: user.avatar_color,
+      profile_public: user.profile_public ?? true,
     },
   };
 }
@@ -707,6 +708,95 @@ app.patch('/profile/avatar', authMiddleware, writeLimiter, async (req, res) => {
 });
 
 
+// Perfil público ou privado (privado: outros veem só nome e avatar)
+app.patch('/profile/visibility', authMiddleware, writeLimiter, async (req, res) => {
+
+  try {
+
+    const { profile_public } = req.body;
+
+    if (typeof profile_public !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'Valor de visibilidade inválido' });
+    }
+
+    await pool.query(
+      'UPDATE users SET profile_public = $1 WHERE id = $2',
+      [profile_public, req.userId]
+    );
+
+    res.json({ success: true, profile_public });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+
+// =========================
+// PERFIL DE OUTRO USUÁRIO (nunca devolve e-mail nem dados da conta)
+// =========================
+
+app.get('/users/:id/profile', authMiddleware, async (req, res) => {
+
+  try {
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Usuário inválido' });
+    }
+
+    const userResult = await pool.query(
+      'SELECT id, username, avatar_color, created_at, profile_public FROM users WHERE id = $1',
+      [id]
+    );
+    const user = userResult.rows[0];
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
+    }
+
+    const isMe = id === req.userId;
+    const profile = { ...user, is_me: isMe };
+
+    // Perfil privado de outra pessoa: só nome e avatar
+    if (!user.profile_public && !isMe) {
+      return res.json({ success: true, data: profile });
+    }
+
+    const [library, reviews] = await Promise.all([
+      pool.query(
+        `SELECT game_id, game_name, cover_url, status
+         FROM library
+         WHERE user_id = $1
+         ORDER BY created_at DESC`,
+        [id]
+      ),
+      pool.query(
+        `SELECT game_id, game_name, cover_url, rating, review_text, created_at
+         FROM reviews
+         WHERE user_id = $1
+         ORDER BY created_at DESC`,
+        [id]
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        ...profile,
+        stats: { games: library.rows.length, reviews: reviews.rows.length },
+        library: library.rows,
+        reviews: reviews.rows,
+      },
+    });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+
 // =========================
 // SESSÃO ATUAL (o app chama ao abrir e recebe um token novo de 7 dias)
 // =========================
@@ -1157,7 +1247,8 @@ app.get('/reviews/popular', async (req, res) => {
   try {
 
     const result = await pool.query(
-      `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at, u.username, u.avatar_color
+      `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at,
+              u.id AS user_id, u.username, u.avatar_color
        FROM reviews r
        JOIN users u ON u.id = r.user_id
        ORDER BY r.created_at DESC
@@ -1421,8 +1512,8 @@ app.get('/reviews/:game_id', async (req, res) => {
     const { game_id } = req.params;
 
     const result = await pool.query(
-      `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at, u.username, u.avatar_color,
-              l.status AS library_status
+      `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at,
+              u.id AS user_id, u.username, u.avatar_color, l.status AS library_status
        FROM reviews r
        JOIN users u ON u.id = r.user_id
        LEFT JOIN library l ON l.user_id = r.user_id AND l.game_id = r.game_id

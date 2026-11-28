@@ -40,7 +40,14 @@ Widget buildMyReviewCard(
 class MyReviewsScreen extends StatelessWidget {
   final List<Map<String, dynamic>> reviews;
 
-  const MyReviewsScreen({super.key, required this.reviews});
+  // Também usada no perfil de outros jogadores ("Reviews de fulano")
+  final String title;
+
+  const MyReviewsScreen({
+    super.key,
+    required this.reviews,
+    this.title = 'My Reviews',
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -75,14 +82,18 @@ class MyReviewsScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 16),
-                        Text(
-                          'My Reviews',
+                        Flexible(
+                          child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: settings.accentColor,
                             fontSize: 22,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 0.5,
                           ),
+                        ),
                         ),
                         const SizedBox(width: 8),
                         Text(

@@ -16,6 +16,9 @@ class ReviewCard extends StatelessWidget {
 
   final VoidCallback? onTap;
 
+  // Toque no avatar ou no nome: abre o perfil de quem escreveu
+  final VoidCallback? onUserTap;
+
   const ReviewCard({
     super.key,
 
@@ -30,6 +33,8 @@ class ReviewCard extends StatelessWidget {
     this.avatarColor,
 
     this.onTap,
+
+    this.onUserTap,
   });
 
   @override
@@ -55,18 +60,23 @@ class ReviewCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
-          Row(
+          GestureDetector(
+            onTap: onUserTap ?? onTap,
+            child: Row(
             children: [
               UserAvatar(username: user, colorKey: avatarColor),
 
               const SizedBox(width: 12),
 
-              Column(
+              Expanded(
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
 
                 children: [
                   Text(
                     user,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -79,8 +89,10 @@ class ReviewCard extends StatelessWidget {
                     style: TextStyle(color: Colors.white.withOpacity(0.7)),
                   ),
                 ],
+                ),
               ),
             ],
+            ),
           ),
 
           const SizedBox(height: 20),

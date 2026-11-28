@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS users (
   -- false: conta criada pelo Google que ainda não escolheu o nome
   username_set    BOOLEAN NOT NULL DEFAULT true,
   -- Vai no JWT; somar 1 derruba todas as sessões (ex.: ao redefinir a senha)
-  token_version   INTEGER NOT NULL DEFAULT 0
+  token_version   INTEGER NOT NULL DEFAULT 0,
+  -- false: outros jogadores veem só nome e avatar no perfil
+  profile_public  BOOLEAN NOT NULL DEFAULT true
 );
 
 -- Migração de bancos criados antes dessas colunas
@@ -52,6 +54,7 @@ END $$;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_public BOOLEAN NOT NULL DEFAULT true;
 
 
 -- -------------------------------------------------------------

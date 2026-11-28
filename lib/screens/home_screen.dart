@@ -18,6 +18,7 @@ import '../widgets/review_card.dart';
 import '../widgets/section_title.dart';
 
 import 'game_details_screen.dart';
+import 'public_profile_screen.dart';
 import 'search_screen.dart';
 import 'top_rated_screen.dart';
 
@@ -407,6 +408,18 @@ class _MainScreenState extends State<MainScreen> {
             user: review['username'] ?? '',
             rating: (review['rating'] ?? '0').toString(),
             avatarColor: review['avatar_color']?.toString(),
+            onUserTap: review['user_id'] is int
+                ? () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PublicProfileScreen(
+                          userId: review['user_id'],
+                          username: review['username']?.toString(),
+                          avatarColor: review['avatar_color']?.toString(),
+                        ),
+                      ),
+                    )
+                : null,
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
