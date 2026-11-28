@@ -1,0 +1,4 @@
+storePassword=ProjetoPlay27
+keyPassword=ProjetoPlay27
+keyAlias=upload
+storeFile=C:/Users/lucas/upload-keystore.jks

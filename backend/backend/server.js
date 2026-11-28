@@ -904,17 +904,32 @@ app.get('/popular-games', async (req, res) => {
 // NEW RELEASES
 // =========================
 
+// New Releases: lançamentos dos últimos 60 dias com um mínimo de popularidade
+const NEW_RELEASES_DAYS = 60;
+const NEW_RELEASES_POPULARITY = '(hypes >= 20 | total_rating_count >= 10)';
+
 app.get('/new-releases', async (req, res) => {
 
   try {
 
-    const data = await igdbQuery(`
+    // Só jogos já lançados (sem datas futuras) e com algum interesse na IGDB:
+    // hypes = pessoas acompanhando antes do lançamento; total_rating_count = avaliações
+    const now = Math.floor(Date.now() / 1000);
+    const releasedSince = (days) => igdbQuery(`
       fields name, cover.url, first_release_date, rating, summary, genres.name,
         platforms.abbreviation, platforms.name, platforms.platform_family;
-      where cover != null & first_release_date != null & ${GAME_TYPE_FILTER};
+      where cover != null
+        & first_release_date >= ${now - days * 86400}
+        & first_release_date <= ${now}
+        & ${NEW_RELEASES_POPULARITY}
+        & ${GAME_TYPE_FILTER};
       sort first_release_date desc;
       limit 20;
     `);
+
+    let data = await releasedSince(NEW_RELEASES_DAYS);
+    // Mês fraco de lançamentos: amplia a janela para a lista não ficar curta
+    if (data.length < 10) data = await releasedSince(NEW_RELEASES_DAYS * 2);
 
     res.json({ success: true, data });
 
