@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -38,7 +39,14 @@ class _MainScreenState extends State<MainScreen> {
   List topRated = [];
 
   bool loading = true;
+  // Servidor grátis do Render "dorme": avisa quando demora e permite tentar de novo
+  bool slowServer = false;
+  bool loadFailed = false;
+  Timer? _slowTimer;
   final _settings = AppSettings();
+
+  // Tempo máximo esperando o servidor acordar
+  static const _requestTimeout = Duration(seconds: 75);
 
   @override
   void initState() {
@@ -50,21 +58,39 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   void dispose() {
+    _slowTimer?.cancel();
     ReviewEvents().removeListener(_onReviewsChanged);
     super.dispose();
+  }
+
+  // Botão "Tentar novamente" da tela de erro
+  void _retry() {
+    setState(() {
+      loading = true;
+      loadFailed = false;
+      slowServer = false;
+    });
+    fetchData();
   }
 
   void _onReviewsChanged() => fetchData();
 
   // Também usado pelo "puxar para atualizar": se algo falhar, mantém o que já estava na tela
   Future<void> fetchData({bool showErrors = false}) async {
+    // No primeiro carregamento, depois de 8 s mostra que o servidor está acordando
+    if (loading) {
+      _slowTimer?.cancel();
+      _slowTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted && loading) setState(() => slowServer = true);
+      });
+    }
     try {
       final responses = await Future.wait([
         http.get(Uri.parse('${ApiService.baseUrl}/popular-games')),
         http.get(Uri.parse('${ApiService.baseUrl}/new-releases')),
         http.get(Uri.parse('${ApiService.baseUrl}/reviews/popular')),
         http.get(Uri.parse('${ApiService.baseUrl}/top-rated')),
-      ]);
+      ]).timeout(_requestTimeout);
 
       final popularData = jsonDecode(responses[0].body);
       final releasesData = jsonDecode(responses[1].body);
@@ -85,11 +111,20 @@ class _MainScreenState extends State<MainScreen> {
         if (reviewsData['success'] == true) popularReviews = reviewsData['data'] ?? [];
         if (topRatedData['success'] == true) topRated = topRatedData['data'] ?? [];
         loading = false;
+        slowServer = false;
+        loadFailed = popularGames.isEmpty && newReleases.isEmpty;
       });
+      _slowTimer?.cancel();
     } catch (e) {
       debugPrint('Erro ao buscar dados da Home: $e');
+      _slowTimer?.cancel();
       if (!mounted) return;
-      setState(() => loading = false);
+      setState(() {
+        loading = false;
+        slowServer = false;
+        // Sem nada para mostrar: troca a rodinha pela tela de "Tentar novamente"
+        loadFailed = popularGames.isEmpty && newReleases.isEmpty;
+      });
       if (showErrors) showRefreshError(context);
     }
   }
@@ -120,9 +155,10 @@ class _MainScreenState extends State<MainScreen> {
         final card = _settings.cardColor;
         final border = _settings.borderColor;
 
-        return loading
-            ? Center(child: CircularProgressIndicator(color: accent))
-            : SafeArea(
+        if (loading) return _buildLoading(text, accent);
+        if (loadFailed) return _buildLoadError(text, accent);
+
+        return SafeArea(
               child: RefreshIndicator(
                 color: accent,
                 backgroundColor: card,
@@ -164,6 +200,72 @@ class _MainScreenState extends State<MainScreen> {
               ),
             );
       },
+    );
+  }
+
+  Widget _buildLoading(Color text, Color accent) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: accent),
+            if (slowServer) ...[
+              const SizedBox(height: 24),
+              Text(
+                'O servidor está acordando...',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: text, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Isso pode levar até 1 minuto na primeira vez.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: text.withValues(alpha: 0.6), fontSize: 14),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadError(Color text, Color accent) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.wifi_off_rounded, size: 56, color: text.withValues(alpha: 0.4)),
+            const SizedBox(height: 16),
+            Text(
+              'Não foi possível carregar os jogos',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Verifique sua conexão e tente de novo.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: text.withValues(alpha: 0.6), fontSize: 14),
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: _retry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('TENTAR NOVAMENTE', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: _settings.accentTextColor,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

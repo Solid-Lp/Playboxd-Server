@@ -164,7 +164,8 @@ class AuthCard extends StatelessWidget {
 class AuthPrimaryButton extends StatelessWidget {
   final String label;
   final bool loading;
-  final VoidCallback onPressed;
+  // null deixa o botão apagado (ex.: termos ainda não aceitos)
+  final VoidCallback? onPressed;
 
   const AuthPrimaryButton({
     super.key,
@@ -187,6 +188,10 @@ class AuthPrimaryButton extends StatelessWidget {
           backgroundColor: const Color(0xFF39FF14),
 
           foregroundColor: Colors.black,
+
+          disabledBackgroundColor: const Color(0xFF39FF14).withValues(alpha: 0.25),
+
+          disabledForegroundColor: Colors.black54,
 
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),

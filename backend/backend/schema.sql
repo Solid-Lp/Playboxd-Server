@@ -34,7 +34,10 @@ CREATE TABLE IF NOT EXISTS users (
   -- Vai no JWT; somar 1 derruba todas as sessões (ex.: ao redefinir a senha)
   token_version   INTEGER NOT NULL DEFAULT 0,
   -- false: outros jogadores veem só nome e avatar no perfil
-  profile_public  BOOLEAN NOT NULL DEFAULT true
+  profile_public  BOOLEAN NOT NULL DEFAULT true,
+  -- Quando marcou "Li e concordo" com os Termos e a Privacidade.
+  -- NULL em contas criadas antes do aceite obrigatório (nov/2026)
+  terms_accepted_at TIMESTAMP
 );
 
 -- Migração de bancos criados antes dessas colunas
@@ -55,6 +58,7 @@ END $$;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_public BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP;
 
 
 -- -------------------------------------------------------------

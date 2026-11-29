@@ -9,6 +9,7 @@ import '../services/google_auth_service.dart';
 import '../services/current_user.dart';
 import '../services/session_store.dart';
 import '../widgets/auth_input.dart';
+import '../widgets/terms_checkbox.dart';
 import 'app_shell.dart';
 import 'login_screen.dart';
 
@@ -33,6 +34,8 @@ class _ChooseUsernameScreenState extends State<ChooseUsernameScreen> {
       TextEditingController(text: widget.initialUsername);
 
   bool loading = false;
+  // Conta nova do Google: precisa aceitar os termos para concluir o cadastro
+  bool acceptedTerms = false;
 
   void showMessage(String message) {
     if (!mounted) return;
@@ -64,7 +67,10 @@ class _ChooseUsernameScreenState extends State<ChooseUsernameScreen> {
           'Authorization': 'Bearer ${await SessionStore.getToken()}',
         },
 
-        body: jsonEncode({'username': username}),
+        body: jsonEncode({
+          'username': username,
+          if (widget.onboarding) 'accept_terms': acceptedTerms,
+        }),
       );
 
       final data = jsonDecode(response.body);
@@ -176,12 +182,21 @@ class _ChooseUsernameScreenState extends State<ChooseUsernameScreen> {
           style: TextStyle(color: Colors.white38, fontSize: 12),
         ),
 
+        if (widget.onboarding) ...[
+          const SizedBox(height: 24),
+          TermsCheckbox(
+            value: acceptedTerms,
+            onChanged: (v) => setState(() => acceptedTerms = v),
+          ),
+        ],
+
         const SizedBox(height: 32),
 
         AuthPrimaryButton(
           label: widget.onboarding ? 'CONTINUAR' : 'SALVAR',
           loading: loading,
-          onPressed: save,
+          // No cadastro pelo Google, só libera depois de aceitar os termos
+          onPressed: widget.onboarding && !acceptedTerms ? null : save,
         ),
       ],
     );

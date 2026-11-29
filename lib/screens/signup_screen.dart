@@ -7,9 +7,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_service.dart';
+import '../widgets/terms_checkbox.dart';
 import 'login_screen.dart';
 import 'verify_email_screen.dart';
 
@@ -30,6 +30,7 @@ class _SignupScreenState extends State<SignupScreen> {
   final confirmPasswordController = TextEditingController();
 
   bool loading = false;
+  bool acceptedTerms = false;
 
   Future<void> register() async {
     final username = usernameController.text.trim();
@@ -83,6 +84,7 @@ class _SignupScreenState extends State<SignupScreen> {
           'username': username,
           'email': email,
           'password': password,
+          'accept_terms': acceptedTerms,
         }),
       );
 
@@ -199,7 +201,14 @@ class _SignupScreenState extends State<SignupScreen> {
                       obscure: true,
                     ),
 
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 24),
+
+                    TermsCheckbox(
+                      value: acceptedTerms,
+                      onChanged: (v) => setState(() => acceptedTerms = v),
+                    ),
+
+                    const SizedBox(height: 24),
 
                     SizedBox(
                       width: double.infinity,
@@ -207,10 +216,13 @@ class _SignupScreenState extends State<SignupScreen> {
                       height: 58,
 
                       child: ElevatedButton(
-                        onPressed: loading ? null : register,
+                        // Só libera depois de aceitar os termos
+                        onPressed: loading || !acceptedTerms ? null : register,
 
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF39FF14),
+                          disabledBackgroundColor: const Color(0xFF39FF14).withValues(alpha: 0.25),
+                          disabledForegroundColor: Colors.black54,
 
                           foregroundColor: Colors.black,
 
@@ -236,34 +248,6 @@ class _SignupScreenState extends State<SignupScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 16),
-
-                    Center(
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-
-                        children: [
-                          const Text(
-                            'Ao criar uma conta, você concorda com os ',
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
-                          ),
-
-                          buildLink('Termos de Uso', '/terms'),
-
-                          const Text(
-                            ' e a ',
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
-                          ),
-
-                          buildLink('Política de Privacidade', '/privacy'),
-
-                          const Text(
-                            '.',
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -291,27 +275,6 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget buildLink(String label, String path) {
-    return GestureDetector(
-      onTap: () => launchUrl(
-        Uri.parse('${ApiService.baseUrl}$path'),
-        mode: LaunchMode.externalApplication,
-      ),
-
-      child: Text(
-        label,
-
-        style: const TextStyle(
-          color: Color(0xFF39FF14),
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-          decoration: TextDecoration.underline,
-          decorationColor: Color(0xFF39FF14),
-        ),
       ),
     );
   }

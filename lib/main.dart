@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/app_shell.dart';
+import 'screens/choose_username_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/api_service.dart';
 import 'services/app_settings.dart';
@@ -19,6 +20,9 @@ void main() async {
   runApp(MyApp());
 }
 
+// Para onde o app vai ao abrir
+enum _StartScreen { login, app, chooseUsername }
+
 // Largura máxima do app no navegador do computador
 const double _maxAppWidth = 520;
 
@@ -28,14 +32,14 @@ class MyApp extends StatelessWidget {
   final _settings = AppSettings();
 
   // Uma vez só: mudar fonte/contraste reconstrói o app e não deve revalidar
-  late final Future<bool> _loginCheck = checkLogin();
+  late final Future<_StartScreen> _loginCheck = checkLogin();
 
   // Valida o login ao abrir o app e troca o token por um novo de 7 dias
-  Future<bool> checkLogin() async {
+  Future<_StartScreen> checkLogin() async {
     await SessionStore.migrateFromPrefs();
 
     final token = await SessionStore.getToken();
-    if (token == null) return false;
+    if (token == null) return _StartScreen.login;
 
     try {
       final response = await http
@@ -51,7 +55,7 @@ class MyApp extends StatelessWidget {
         await prefs.remove('username');
         await prefs.remove('email');
         await SessionStore.clear();
-        return false;
+        return _StartScreen.login;
       }
 
       final data = jsonDecode(response.body);
@@ -60,13 +64,15 @@ class MyApp extends StatelessWidget {
         await SessionStore.setToken(data['token']);
         await prefs.setString('email', data['user']['email']);
         await CurrentUser().setFromServer(data['user']);
+        // Conta do Google que fechou o app antes de escolher o nome e aceitar os termos
+        if (data['needsUsername'] == true) return _StartScreen.chooseUsername;
       }
     } catch (e) {
       // Sem internet ou servidor acordando: segue com o token atual
       debugPrint('Erro ao validar login: $e');
     }
 
-    return true;
+    return _StartScreen.app;
   }
 
   @override
@@ -119,7 +125,7 @@ class MyApp extends StatelessWidget {
             iconTheme: IconThemeData(color: _settings.textColor),
             useMaterial3: true,
           ),
-          home: FutureBuilder<bool>(
+          home: FutureBuilder<_StartScreen>(
             future: _loginCheck,
             builder: (context, snapshot) {
               if (!snapshot.hasData) {
@@ -133,12 +139,16 @@ class MyApp extends StatelessWidget {
                 );
               }
 
-              final logged = snapshot.data!;
-
-              if (logged) {
-                return const AppShell();
-              } else {
-                return const LoginScreen();
+              switch (snapshot.data!) {
+                case _StartScreen.app:
+                  return const AppShell();
+                case _StartScreen.chooseUsername:
+                  return ChooseUsernameScreen(
+                    initialUsername: CurrentUser().username,
+                    onboarding: true,
+                  );
+                case _StartScreen.login:
+                  return const LoginScreen();
               }
             },
           ),

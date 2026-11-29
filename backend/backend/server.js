@@ -421,6 +421,10 @@ app.get('/', async (req, res) => {
 // REGISTER
 // =========================
 
+// Aceite obrigatório dos Termos de Uso e da Política de Privacidade ao criar conta.
+// Contas antigas (terms_accepted_at NULL) não precisam aceitar de novo.
+const TERMS_REQUIRED_MESSAGE = 'Para criar a conta, aceite os Termos de Uso e a Política de Privacidade';
+
 app.post('/register', authLimiter, async (req, res) => {
 
   try {
@@ -430,6 +434,10 @@ app.post('/register', authLimiter, async (req, res) => {
     const username = String(req.body.username || '').trim();
 
     const normalizedEmail = email.trim().toLowerCase();
+
+    if (req.body.accept_terms !== true) {
+      return res.status(400).json({ success: false, message: TERMS_REQUIRED_MESSAGE });
+    }
 
     if (!password || password.length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({
@@ -461,14 +469,14 @@ app.post('/register', authLimiter, async (req, res) => {
     // É seguro porque conta não confirmada nunca recebeu token (sem dados).
     const userQuery = existingUser
       ? await pool.query(
-          `UPDATE users SET username = $1, password = $2
+          `UPDATE users SET username = $1, password = $2, terms_accepted_at = NOW()
            WHERE id = $3
            RETURNING *`,
           [username, hashedPassword, existingUser.id]
         )
       : await pool.query(
-          `INSERT INTO users (username, email, password, email_verified)
-           VALUES ($1, $2, $3, false)
+          `INSERT INTO users (username, email, password, email_verified, terms_accepted_at)
+           VALUES ($1, $2, $3, false, NOW())
            RETURNING *`,
           [username, normalizedEmail, hashedPassword]
         );
@@ -658,11 +666,20 @@ app.patch('/profile/username', authMiddleware, writeLimiter, async (req, res) =>
       return res.status(400).json({ success: false, message: error });
     }
 
+    // Conta nova do Google: o primeiro nome é o fim do cadastro, então exige o aceite
+    const current = await pool.query('SELECT username_set FROM users WHERE id = $1', [req.userId]);
+    const finishingSignup = current.rows[0] && !current.rows[0].username_set;
+
+    if (finishingSignup && req.body.accept_terms !== true) {
+      return res.status(400).json({ success: false, message: TERMS_REQUIRED_MESSAGE });
+    }
+
     const result = await pool.query(
-      `UPDATE users SET username = $1, username_set = true
+      `UPDATE users SET username = $1, username_set = true,
+         terms_accepted_at = CASE WHEN $3 THEN NOW() ELSE terms_accepted_at END
        WHERE id = $2
        RETURNING username`,
-      [username, req.userId]
+      [username, req.userId, finishingSignup]
     );
 
     if (result.rows.length === 0) {
@@ -1596,10 +1613,15 @@ app.get('/privacy', (req, res) => {
   <li>Senha, armazenada apenas de forma criptografada (hash bcrypt).</li>
   <li>Jogos adicionados à biblioteca, status e progresso.</li>
   <li>Reviews e notas que você publica.</li>
+  <li>Cor do avatar e a opção de perfil público ou privado.</li>
+  <li>Data em que você aceitou os Termos de Uso e esta Política, ao criar a conta.</li>
 </ul>
 
 <h2>Uso dos dados</h2>
 <p>Os dados são usados somente para o funcionamento do app: login, biblioteca, reviews e estatísticas do perfil. O e-mail também é usado para enviar códigos de verificação e de recuperação de senha. O nome de usuário aparece junto às suas reviews, que são públicas para outros usuários.</p>
+
+<h2>Perfil público</h2>
+<p>Outros usuários do app podem abrir o seu perfil e ver seu nome de usuário, avatar, data de cadastro, a biblioteca de jogos (com o status de cada um) e suas reviews. Seu e-mail <strong>nunca</strong> é mostrado. Em <em>Configurações → Perfil público</em>, você pode deixar o perfil privado: assim, os outros veem só seu nome e avatar. Mesmo com o perfil privado, suas reviews continuam aparecendo na página de cada jogo.</p>
 
 <h2>Serviços que tratam seus dados</h2>
 <p>Não vendemos seus dados. Para o app funcionar, usamos prestadores de serviço que tratam os dados apenas em nosso nome e para a finalidade indicada:</p>
@@ -1624,12 +1646,14 @@ app.get('/privacy', (req, res) => {
 
 <h2>Segurança infantil</h2>
 <p>Veja nossos <a href="/child-safety">padrões contra abuso e exploração sexual infantil</a>.</p>
+
+<p><em>Última atualização: 28/11/2026.</em></p>
 `));
 });
 
 app.get('/terms', (req, res) => {
   res.send(publicPage('Termos de Uso', `
-<p>Bem-vindo ao Playboxd! Ao criar uma conta ou usar o app, você concorda com estes termos. Eles existem para manter a comunidade um lugar bom para todo mundo que gosta de jogos.</p>
+<p>Bem-vindo ao Playboxd! Para criar uma conta, você precisa ler e aceitar estes termos e a <a href="/privacy">Política de Privacidade</a>; ao usar o app, você continua concordando com eles. Eles existem para manter a comunidade um lugar bom para todo mundo que gosta de jogos.</p>
 
 <h2>1. Sua conta</h2>
 <ul>
@@ -1660,6 +1684,7 @@ app.get('/terms', (req, res) => {
 <ul>
   <li>Suas reviews são suas, e você é responsável pelo que escreve.</li>
   <li>Ao publicar, você permite que o Playboxd exiba a review e seu nome de usuário para outros usuários do app.</li>
+  <li>Seu perfil, com biblioteca e reviews, pode ser visto por outros usuários. Você pode deixá-lo privado em Configurações.</li>
   <li>Se você excluir sua conta, suas reviews e sua biblioteca são apagadas.</li>
 </ul>
 
@@ -1674,6 +1699,8 @@ app.get('/terms', (req, res) => {
 <p>Veja como tratamos seus dados na nossa <a href="/privacy">Política de Privacidade</a>.</p>
 
 <p>Estes termos seguem as leis do Brasil.</p>
+
+<p><em>Última atualização: 28/11/2026.</em></p>
 `));
 });
 
