@@ -1048,6 +1048,52 @@ app.get('/new-releases', async (req, res) => {
 
 
 // =========================
+// JOGO EM DESTAQUE (topo da Home)
+// =========================
+
+// O lançamento recente mais aguardado: já lançado (até hoje), nos últimos 60 dias,
+// com mais "hypes" (pessoas acompanhando na IGDB). Edições especiais ficam de fora.
+// Sem nenhum lançamento: usa o jogo mais bem avaliado (mesmo critério de Popular Games).
+const FEATURED_FIELDS = `fields name, cover.url, first_release_date, rating, summary, genres.name,
+  platforms.abbreviation, platforms.name, platforms.platform_family;`;
+
+app.get('/featured-game', async (req, res) => {
+
+  try {
+
+    const now = Math.floor(Date.now() / 1000);
+
+    let [game] = await igdbQuery(`
+      ${FEATURED_FIELDS}
+      where cover != null
+        & first_release_date >= ${now - NEW_RELEASES_DAYS * 86400}
+        & first_release_date <= ${now}
+        & version_parent = null
+        & ${NEW_RELEASES_POPULARITY}
+        & ${GAME_TYPE_FILTER};
+      sort hypes desc;
+      limit 1;
+    `);
+
+    if (!game) {
+      [game] = await igdbQuery(`
+        ${FEATURED_FIELDS}
+        where cover != null & total_rating_count > 50 & ${GAME_TYPE_FILTER};
+        sort total_rating desc;
+        limit 1;
+      `);
+    }
+
+    res.json({ success: true, data: game || null });
+
+  } catch (err) {
+    console.log(err.response?.data || err.message);
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
+
+// =========================
 // SEARCH GAMES
 // =========================
 

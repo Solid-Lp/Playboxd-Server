@@ -37,6 +37,8 @@ class _MainScreenState extends State<MainScreen> {
   List newReleases = [];
   List popularReviews = [];
   List topRated = [];
+  // Cartaz do topo: lançamento recente mais aguardado (rota /featured-game)
+  Map<String, dynamic>? featuredGame;
 
   bool loading = true;
   // Servidor grátis do Render "dorme": avisa quando demora e permite tentar de novo
@@ -90,12 +92,18 @@ class _MainScreenState extends State<MainScreen> {
         http.get(Uri.parse('${ApiService.baseUrl}/new-releases')),
         http.get(Uri.parse('${ApiService.baseUrl}/reviews/popular')),
         http.get(Uri.parse('${ApiService.baseUrl}/top-rated')),
+        http.get(Uri.parse('${ApiService.baseUrl}/featured-game')),
       ]).timeout(_requestTimeout);
 
       final popularData = jsonDecode(responses[0].body);
       final releasesData = jsonDecode(responses[1].body);
       final reviewsData = jsonDecode(responses[2].body);
       final topRatedData = jsonDecode(responses[3].body);
+      // Destaque é opcional: se falhar, o cartaz usa o primeiro dos populares
+      Map<String, dynamic>? featuredData;
+      try {
+        featuredData = jsonDecode(responses[4].body);
+      } catch (_) {}
 
       if (popularData['success'] != true) {
         debugPrint('Erro em /popular-games: ${popularData['error']}');
@@ -110,6 +118,9 @@ class _MainScreenState extends State<MainScreen> {
         if (releasesData['success'] == true) newReleases = releasesData['data'] ?? [];
         if (reviewsData['success'] == true) popularReviews = reviewsData['data'] ?? [];
         if (topRatedData['success'] == true) topRated = topRatedData['data'] ?? [];
+        if (featuredData?['success'] == true && featuredData?['data'] is Map) {
+          featuredGame = Map<String, dynamic>.from(featuredData!['data']);
+        }
         loading = false;
         slowServer = false;
         loadFailed = popularGames.isEmpty && newReleases.isEmpty;
@@ -385,9 +396,9 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget buildHeroBanner(Color text, Color accent, Color card, Color border) {
-    if (popularGames.isEmpty) return const SizedBox.shrink();
-
-    final game = popularGames.first;
+    // Lançamento em destaque; sem ele, o jogo mais bem avaliado dos populares
+    final game = featuredGame ?? (popularGames.isNotEmpty ? popularGames.first : null);
+    if (game == null) return const SizedBox.shrink();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
