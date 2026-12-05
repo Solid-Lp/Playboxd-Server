@@ -1660,6 +1660,118 @@ app.post('/reviews/:id/report', authMiddleware, reportLimiter, async (req, res) 
 
 
 // =========================
+// DENÚNCIAS DE USUÁRIOS (perfil: nome, avatar, comportamento)
+// =========================
+
+const USER_REPORT_REASONS = {
+  offensive_name: 'Nome de usuário ofensivo',
+  impersonation: 'Se passando por outra pessoa',
+  harassment: 'Assédio ou ameaça',
+  spam: 'Spam ou conta falsa',
+  other: 'Outro motivo',
+};
+
+async function notifyUserReport({ reported, reporter, reason, details, reportCount }) {
+  const to = process.env.REPORTS_EMAIL || process.env.CONTACT_EMAIL;
+  if (!to) {
+    console.log(`Denúncia registrada contra o usuário ${reported.id} (defina REPORTS_EMAIL para receber por e-mail)`);
+    return;
+  }
+
+  const lines = [
+    ['Usuário denunciado', `${reported.username} (id ${reported.id})`],
+    ['Motivo', USER_REPORT_REASONS[reason]],
+    ['Detalhes', details || '(nenhum)'],
+    ['Denunciado por', `${reporter.username} (id ${reporter.id})`],
+    ['Denúncias em aberto contra este perfil', String(reportCount)],
+  ];
+
+  const text = lines.map(([k, v]) => `${k}: ${v}`).join('\n')
+    + '\n\nPara analisar: node scripts/moderar.js listar (na pasta backend/backend).';
+  const html = `<h2>Denúncia de perfil no Playboxd</h2><table cellpadding="6">${
+    lines.map(([k, v]) => `<tr><td><b>${escapeHtml(k)}</b></td><td>${escapeHtml(v)}</td></tr>`).join('')
+  }</table><p>Para analisar: <code>node scripts/moderar.js listar</code> (na pasta backend/backend).</p>`;
+
+  try {
+    await sendEmail({
+      to,
+      toName: 'Moderação Playboxd',
+      subject: `Denúncia de perfil: ${reported.username}`,
+      text,
+      html,
+    });
+  } catch (err) {
+    console.log('Erro ao enviar e-mail de denúncia de perfil:', err.response?.data || err.message);
+  }
+}
+
+app.post('/users/:id/report', authMiddleware, reportLimiter, async (req, res) => {
+
+  try {
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Usuário inválido' });
+    }
+    if (id === req.userId) {
+      return res.status(400).json({ success: false, message: 'Você não pode denunciar a si mesmo' });
+    }
+
+    const reason = String(req.body.reason ?? '');
+    if (!USER_REPORT_REASONS[reason]) {
+      return res.status(400).json({ success: false, message: 'Escolha o motivo da denúncia' });
+    }
+
+    const details = String(req.body.details ?? '').trim();
+    if (details.length > REPORT_DETAILS_MAX_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: `Os detalhes podem ter no máximo ${REPORT_DETAILS_MAX_LENGTH} caracteres`,
+      });
+    }
+
+    const reported = (await pool.query('SELECT id, username FROM users WHERE id = $1', [id])).rows[0];
+    if (!reported) {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
+    }
+
+    try {
+      await pool.query(
+        `INSERT INTO review_reports (kind, reporter_id, reported_user_id, reason, details, username_snapshot)
+         VALUES ('user', $1, $2, $3, $4, $5)`,
+        [req.userId, id, reason, details || null, reported.username]
+      );
+    } catch (err) {
+      // Já existe uma denúncia em aberto desta pessoa contra este perfil
+      if (err.code === '23505') {
+        return res.status(409).json({ success: false, message: 'Você já denunciou este usuário' });
+      }
+      throw err;
+    }
+
+    const count = await pool.query(
+      `SELECT COUNT(DISTINCT reporter_id)::int AS n
+       FROM review_reports
+       WHERE kind = 'user' AND reported_user_id = $1 AND resolved = false`,
+      [id]
+    );
+
+    const reporter = (await pool.query('SELECT id, username FROM users WHERE id = $1', [req.userId])).rows[0];
+    notifyUserReport({ reported, reporter, reason, details, reportCount: count.rows[0].n });
+
+    res.json({
+      success: true,
+      message: 'Denúncia enviada. Obrigado por ajudar a manter a comunidade segura!',
+    });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+
+// =========================
 // BLOQUEIO DE USUÁRIOS
 // =========================
 
@@ -1957,7 +2069,7 @@ app.get('/privacy', (req, res) => {
   <li>Reviews e notas que você publica.</li>
   <li>Cor do avatar e a opção de perfil público ou privado.</li>
   <li>Data em que você aceitou os Termos de Uso e esta Política, ao criar a conta.</li>
-  <li>Denúncias que você faz (review denunciada, motivo e detalhes que escrever) e os usuários que você bloqueia.</li>
+  <li>Denúncias que você faz (review ou usuário denunciado, motivo e detalhes que escrever) e os usuários que você bloqueia.</li>
 </ul>
 
 <h2>Uso dos dados</h2>
@@ -2020,7 +2132,7 @@ app.get('/terms', (req, res) => {
 <h2>3. Moderação</h2>
 <ul>
   <li>Nomes de usuário e reviews passam por filtros automáticos e podem ser recusados se violarem estas regras.</li>
-  <li><strong>Denúncias:</strong> você pode denunciar qualquer review pelo menu <strong>⋮</strong> ao lado dela. Toda denúncia é analisada pela moderação, e uma review denunciada por várias pessoas fica oculta até a análise.</li>
+  <li><strong>Denúncias:</strong> você pode denunciar qualquer review pelo menu <strong>⋮</strong> ao lado dela, e um usuário (por exemplo, por nome ofensivo) pelo menu do perfil dele. Toda denúncia é analisada pela moderação, e uma review denunciada por várias pessoas fica oculta até a análise.</li>
   <li><strong>Bloqueio:</strong> você pode bloquear um usuário pelo menu da review ou pelo perfil dele. Vocês deixam de ver as reviews e o perfil um do outro. Para desbloquear, use <em>Configurações → Usuários bloqueados</em>.</li>
   <li>Podemos remover conteúdo e suspender ou excluir contas que desrespeitem os termos, sem aviso prévio nos casos graves.</li>
   <li>Você também pode avisar sobre algo que viole as regras${CONTACT_EMAIL ? ` pelo e-mail <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>` : ' pelo contato informado na página do app na Google Play'}.</li>

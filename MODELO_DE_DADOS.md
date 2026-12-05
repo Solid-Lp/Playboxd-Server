@@ -73,6 +73,7 @@ erDiagram
         text reason
         text details
         text review_text_snapshot
+        text kind "review ou user"
         boolean resolved
         timestamp created_at
     }
@@ -173,9 +174,11 @@ erDiagram
 | `review_id` | INTEGER | FK → `reviews.id` (ON DELETE SET NULL) | Review denunciada; nula se o autor apagou depois |
 | `reporter_id` | INTEGER | NOT NULL, FK → `users.id` | Quem denunciou |
 | `reported_user_id` | INTEGER | NOT NULL, FK → `users.id` | Autor da review denunciada |
-| `reason` | TEXT | NOT NULL | `offensive`, `harassment`, `sexual`, `spam`, `spoiler` ou `other` |
+| `reason` | TEXT | NOT NULL | Review: `offensive`, `harassment`, `sexual`, `spam`, `spoiler` ou `other`. Perfil: `offensive_name`, `impersonation`, `harassment`, `spam` ou `other` |
 | `details` | TEXT | — | Detalhes opcionais (até 500 caracteres) |
 | `review_text_snapshot` | TEXT | — | Cópia do texto da review no momento da denúncia |
+| `kind` | TEXT | NOT NULL, padrão `review` | `review` (denúncia de review) ou `user` (denúncia de perfil, sem `review_id`) |
+| `username_snapshot` | TEXT | — | Denúncia de perfil: nome de usuário no momento da denúncia |
 | `resolved` | BOOLEAN | NOT NULL, padrão `false` | `true` depois da análise da moderação |
 | `created_at` | TIMESTAMP | NOT NULL, padrão `NOW()` | Data da denúncia |
 
@@ -197,5 +200,6 @@ erDiagram
 | `review_reports_unique` | `review_reports` | `review_id, reporter_id` | Uma denúncia por pessoa em cada review |
 | `idx_review_reports_review` | `review_reports` | `review_id` | Contar as denúncias de uma review |
 | `idx_user_blocks_blocked` | `user_blocks` | `blocked_id` | Achar quem bloqueou o usuário |
+| `review_reports_user_open_unique` | `review_reports` | `reported_user_id, reporter_id` (só `kind = user` em aberto) | Uma denúncia em aberto por pessoa contra cada perfil |
 
 > Colunas legadas ainda presentes no banco e não usadas pelo código: `library.game_image`, `reviews.game_image` e `reviews.review` (substituídas por `cover_url` e `review_text`).

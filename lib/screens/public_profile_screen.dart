@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../services/api_service.dart';
 import '../services/app_settings.dart';
+import '../services/current_user.dart';
 import '../services/moderation_service.dart';
 import '../services/review_events.dart';
 import '../services/session_store.dart';
@@ -94,7 +95,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   String get _username => _profile?['username'] ?? widget.username ?? '';
   String? get _avatarColor =>
       _profile != null ? _profile!['avatar_color'] : widget.avatarColor;
-  bool get _isMe => _profile?['is_me'] == true;
+  bool get _isMe => _profile?['is_me'] == true || CurrentUser().id == widget.userId;
   bool get _isPublic => _profile?['profile_public'] != false;
   // Você bloqueou este jogador: o servidor manda só nome e avatar
   bool get _blocked => _profile?['blocked'] == true;
@@ -201,8 +202,31 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
               tooltip: 'Mais opções',
               color: _settings.cardColor,
               icon: Icon(Icons.more_vert, color: _settings.textColor),
-              onSelected: (value) => value == 'block' ? _block() : _unblock(),
+              onSelected: (value) {
+                if (value == 'report') {
+                  showUserReportSheet(
+                    context,
+                    userId: widget.userId,
+                    username: _username,
+                    offerBlock: !_blocked,
+                  );
+                } else if (value == 'block') {
+                  _block();
+                } else {
+                  _unblock();
+                }
+              },
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'report',
+                  child: Row(
+                    children: [
+                      Icon(Icons.flag_outlined, size: 18, color: _settings.textColor),
+                      const SizedBox(width: 10),
+                      Text('Denunciar $_username', style: TextStyle(color: _settings.textColor)),
+                    ],
+                  ),
+                ),
                 PopupMenuItem(
                   value: _blocked ? 'unblock' : 'block',
                   child: Row(

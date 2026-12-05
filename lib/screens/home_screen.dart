@@ -525,7 +525,7 @@ class _MainScreenState extends State<MainScreen> {
             user: review['username'] ?? '',
             rating: (review['rating'] ?? '0').toString(),
             avatarColor: review['avatar_color']?.toString(),
-            onMoreTap: review['user_id'] is int && review['is_mine'] != true
+            onMoreTap: review['user_id'] is int && !CurrentUser().isMine(review)
                 ? () => showReviewActions(
                       context,
                       reviewId: review['id'] is int ? review['id'] : null,

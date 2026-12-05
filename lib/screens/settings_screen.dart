@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_service.dart';
 import '../services/session_store.dart';
@@ -252,6 +253,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           borderColor: border,
                           accentColor: accent,
                         ),
+
+                        const SizedBox(height: 32),
+
+                        // Seção Sobre (a Google Play exige a política acessível no app)
+                        Text(
+                          'SOBRE',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        for (final link in _aboutLinks) ...[
+                          _buildLinkTile(
+                            icon: link.$1,
+                            title: link.$2,
+                            subtitle: link.$3,
+                            url: link.$4,
+                            cardColor: card,
+                            textColor: text,
+                            mutedColor: muted,
+                            borderColor: border,
+                            accentColor: accent,
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+
+                        // Crédito exigido pelos termos da IGDB
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4, bottom: 8),
+                          child: Text(
+                            'Informações, capas e notas dos jogos fornecidas pela IGDB.com. '
+                            'Nomes e marcas pertencem aos seus respectivos donos.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: muted, fontSize: 12, height: 1.4),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -315,6 +357,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             Icon(Icons.chevron_right, color: mutedColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // (ícone, título, legenda, endereço)
+  static const _aboutLinks = [
+    (Icons.description_outlined, 'Termos de Uso', 'Regras da comunidade e da sua conta', '${ApiService.baseUrl}/terms'),
+    (Icons.privacy_tip_outlined, 'Política de Privacidade', 'Quais dados usamos e por quê', '${ApiService.baseUrl}/privacy'),
+    (Icons.child_care_outlined, 'Segurança infantil', 'Nossos padrões e como denunciar', '${ApiService.baseUrl}/child-safety'),
+    (Icons.sports_esports_outlined, 'Dados dos jogos: IGDB', 'Base de dados de jogos usada pelo app', 'https://www.igdb.com'),
+  ];
+
+  Future<void> _openLink(String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    if (!ok) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir o link.')),
+      );
+    }
+  }
+
+  Widget _buildLinkTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String url,
+    required Color cardColor,
+    required Color textColor,
+    required Color mutedColor,
+    required Color borderColor,
+    required Color accentColor,
+  }) {
+    return GestureDetector(
+      onTap: () => _openLink(url),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: accentColor, size: 20),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(color: textColor, fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(subtitle, style: TextStyle(color: mutedColor, fontSize: 12)),
+                ],
+              ),
+            ),
+            Icon(Icons.open_in_new, color: mutedColor, size: 18),
           ],
         ),
       ),

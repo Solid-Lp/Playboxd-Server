@@ -27,6 +27,14 @@ class ModerationService {
     'other': 'Outro motivo',
   };
 
+  static const userReportReasons = {
+    'offensive_name': 'Nome de usuário ofensivo',
+    'impersonation': 'Se passando por outra pessoa',
+    'harassment': 'Assédio ou ameaça',
+    'spam': 'Spam ou conta falsa',
+    'other': 'Outro motivo',
+  };
+
   static const _networkError = 'Sem conexão com o servidor. Tente novamente.';
 
   // Cabeçalhos com o token, quando houver. As rotas públicas de reviews
@@ -68,6 +76,15 @@ class ModerationService {
     return _send(
       'POST',
       '/reviews/$reviewId/report',
+      body: {'reason': reason, 'details': details},
+      fallback: 'Não foi possível enviar a denúncia.',
+    );
+  }
+
+  static Future<ModerationResult> reportUser(int userId, String reason, String details) {
+    return _send(
+      'POST',
+      '/users/$userId/report',
       body: {'reason': reason, 'details': details},
       fallback: 'Não foi possível enviar a denúncia.',
     );

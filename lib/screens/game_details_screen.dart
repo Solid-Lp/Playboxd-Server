@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../services/api_service.dart';
 import '../services/app_settings.dart';
+import '../services/current_user.dart';
 import '../services/moderation_service.dart';
 import '../services/review_events.dart';
 import '../widgets/game_details_header.dart';
@@ -391,7 +392,7 @@ class _GameDetailsScreenState extends State<GameDetailsScreen> {
           libraryStatus: r['library_status']?.toString(),
           avatarColor: r['avatar_color']?.toString(),
           hidden: r['hidden'] == true,
-          onMoreTap: r['user_id'] is int && r['is_mine'] != true
+          onMoreTap: r['user_id'] is int && !CurrentUser().isMine(r)
               ? () => showReviewActions(
                     context,
                     reviewId: r['id'] is int ? r['id'] : null,

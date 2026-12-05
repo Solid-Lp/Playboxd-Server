@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/app_settings.dart';
+import '../services/current_user.dart';
 import '../services/moderation_service.dart';
 import '../services/review_events.dart';
 
@@ -12,6 +13,9 @@ Future<void> showReviewActions(
   required int userId,
   required String username,
 }) async {
+  // Nunca oferece denunciar ou bloquear a si mesmo
+  if (CurrentUser().id == userId) return;
+
   final settings = AppSettings();
 
   final action = await showModalBottomSheet<String>(
@@ -80,17 +84,68 @@ Future<void> showReportSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => _ReportSheet(reviewId: reviewId),
+    builder: (_) => _ReportSheet(
+      title: 'Denunciar review',
+      reasons: ModerationService.reportReasons,
+      send: (reason, details) => ModerationService.reportReview(reviewId, reason, details),
+    ),
   );
 
   if (result == null || !context.mounted) return;
 
   if (result.hidden) ReviewEvents().changed();
 
+  _showReportResult(context, messenger, result, userId: userId, username: username);
+}
+
+// Denúncia do perfil (nome ofensivo, se passar por outra pessoa...)
+Future<void> showUserReportSheet(
+  BuildContext context, {
+  required int userId,
+  required String username,
+  bool offerBlock = true,
+}) async {
+  final settings = AppSettings();
+  final messenger = ScaffoldMessenger.of(context);
+
+  final result = await showModalBottomSheet<ModerationResult>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: settings.cardColor,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => _ReportSheet(
+      title: 'Denunciar $username',
+      reasons: ModerationService.userReportReasons,
+      send: (reason, details) => ModerationService.reportUser(userId, reason, details),
+    ),
+  );
+
+  if (result == null || !context.mounted) return;
+
+  _showReportResult(
+    context,
+    messenger,
+    result,
+    userId: userId,
+    username: username,
+    offerBlock: offerBlock,
+  );
+}
+
+void _showReportResult(
+  BuildContext context,
+  ScaffoldMessengerState messenger,
+  ModerationResult result, {
+  required int userId,
+  required String username,
+  bool offerBlock = true,
+}) {
   messenger.showSnackBar(
     SnackBar(
       content: Text(result.message),
-      action: result.ok
+      action: result.ok && offerBlock
           ? SnackBarAction(
               label: 'Bloquear',
               onPressed: () {
@@ -104,10 +159,13 @@ Future<void> showReportSheet(
   );
 }
 
+// Escolha do motivo + detalhes; serve para denúncia de review e de perfil
 class _ReportSheet extends StatefulWidget {
-  final int reviewId;
+  final String title;
+  final Map<String, String> reasons;
+  final Future<ModerationResult> Function(String reason, String details) send;
 
-  const _ReportSheet({required this.reviewId});
+  const _ReportSheet({required this.title, required this.reasons, required this.send});
 
   @override
   State<_ReportSheet> createState() => _ReportSheetState();
@@ -133,11 +191,7 @@ class _ReportSheetState extends State<_ReportSheet> {
       _error = null;
     });
 
-    final result = await ModerationService.reportReview(
-      widget.reviewId,
-      _reason!,
-      _details.text.trim(),
-    );
+    final result = await widget.send(_reason!, _details.text.trim());
     if (!mounted) return;
 
     // "Já denunciou" também fecha a tela: não há o que corrigir
@@ -168,7 +222,7 @@ class _ReportSheetState extends State<_ReportSheet> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Denunciar review',
+                widget.title,
                 style: TextStyle(color: text, fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
@@ -183,7 +237,7 @@ class _ReportSheetState extends State<_ReportSheet> {
                   if (!_sending) setState(() => _reason = v);
                 },
                 child: Column(
-                  children: ModerationService.reportReasons.entries
+                  children: widget.reasons.entries
                       .map(
                         (e) => RadioListTile<String>(
                           value: e.key,

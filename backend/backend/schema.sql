@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS review_reports (
 
 CREATE INDEX IF NOT EXISTS idx_review_reports_review ON review_reports (review_id);
 
+-- Denúncias de perfil (nome ou avatar ofensivo, se passar por outra pessoa...)
+-- ficam na mesma tabela, com kind = 'user' e sem review_id.
+ALTER TABLE review_reports ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'review';
+-- Cópia do nome de usuário no momento da denúncia (ele pode trocar depois)
+ALTER TABLE review_reports ADD COLUMN IF NOT EXISTS username_snapshot TEXT;
+
+-- Uma denúncia em aberto por pessoa contra cada perfil
+CREATE UNIQUE INDEX IF NOT EXISTS review_reports_user_open_unique
+  ON review_reports (reported_user_id, reporter_id)
+  WHERE kind = 'user' AND resolved = false;
+
 
 -- -------------------------------------------------------------
 -- Bloqueios entre usuários

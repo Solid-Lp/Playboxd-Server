@@ -8,10 +8,13 @@ class CurrentUser extends ChangeNotifier {
   factory CurrentUser() => _instance;
   CurrentUser._internal();
 
+  int? _id;
   String _username = '';
   String? _avatarColor;
   bool _profilePublic = true;
 
+  // id da conta no servidor (null antes do primeiro login nesta versão)
+  int? get id => _id;
   String get username => _username;
   String? get avatarColor => _avatarColor;
   // false: outros jogadores veem só nome e avatar no perfil
@@ -20,6 +23,7 @@ class CurrentUser extends ChangeNotifier {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _username = prefs.getString('username') ?? '';
+    _id = prefs.getInt('user_id');
     _avatarColor = prefs.getString('avatar_color');
     _profilePublic = prefs.getBool('profile_public') ?? true;
     notifyListeners();
@@ -27,9 +31,23 @@ class CurrentUser extends ChangeNotifier {
 
   // Salva os dados do usuário vindos do servidor (campo 'user' das respostas)
   Future<void> setFromServer(Map<String, dynamic> user) async {
+    await setId(user['id'] is int ? user['id'] : null);
     await update(username: user['username']);
     await setAvatarColor(user['avatar_color']);
     await setProfilePublic(user['profile_public'] != false);
+  }
+
+  Future<void> setId(int? id) async {
+    if (id == null) return;
+    _id = id;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('user_id', id);
+  }
+
+  // A review é do usuário logado? (usa is_mine do servidor ou compara o id)
+  bool isMine(Map review) {
+    if (review['is_mine'] == true) return true;
+    return _id != null && review['user_id'] == _id;
   }
 
   Future<void> update({String? username}) async {
@@ -60,6 +78,8 @@ class CurrentUser extends ChangeNotifier {
   }
 
   void clear() {
+    _id = null;
+    SharedPreferences.getInstance().then((p) => p.remove('user_id'));
     _username = '';
     _avatarColor = null;
     _profilePublic = true;

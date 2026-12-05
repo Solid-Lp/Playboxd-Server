@@ -4,8 +4,9 @@
 //   node scripts/moderar.js listar            -> reviews com denúncias em aberto
 //   node scripts/moderar.js restaurar <id>    -> denúncia improcedente: volta a mostrar a review
 //   node scripts/moderar.js apagar <id>       -> review viola as regras: apaga a review
+//   node scripts/moderar.js arquivar-usuario <id>  -> denúncias de perfil já analisadas
 //
-// <id> é o "ID da review" que aparece no e-mail de denúncia e na listagem.
+// Para reviews, <id> é o "ID da review" do e-mail/listagem; para perfis, o id do usuário.
 
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
@@ -32,10 +33,39 @@ async function listar() {
     ORDER BY r.hidden DESC, reports DESC, last_report DESC
   `);
 
-  if (rows.length === 0) {
+  const users = await pool.query(`
+    SELECT u.id, u.username,
+           COUNT(DISTINCT rr.reporter_id)::int AS reports,
+           STRING_AGG(DISTINCT rr.reason, ', ') AS reasons,
+           STRING_AGG(DISTINCT rr.username_snapshot, ', ') AS names_reported,
+           STRING_AGG(rr.details, ' | ') FILTER (WHERE rr.details IS NOT NULL) AS details
+    FROM review_reports rr
+    JOIN users u ON u.id = rr.reported_user_id
+    WHERE rr.kind = 'user' AND rr.resolved = false
+    GROUP BY u.id
+    ORDER BY reports DESC
+  `);
+
+  if (rows.length === 0 && users.rows.length === 0) {
     console.log('Nenhuma denúncia em aberto.');
     return;
   }
+
+  if (users.rows.length > 0) {
+    console.log('==================== PERFIS DENUNCIADOS ====================');
+    for (const u of users.rows) {
+      console.log(`Usuário: ${u.username} (id ${u.id})   denúncias: ${u.reports}`);
+      console.log(`Motivos: ${u.reasons}`);
+      console.log(`Nome na época da denúncia: ${u.names_reported}`);
+      if (u.details) console.log(`Detalhes: ${u.details}`);
+      console.log('');
+    }
+    console.log('Depois de agir (ex.: trocar o nome no banco), marque como analisado:');
+    console.log('  node scripts/moderar.js arquivar-usuario <id do usuário>');
+    console.log('');
+  }
+
+  if (rows.length > 0) console.log('==================== REVIEWS DENUNCIADAS ====================');
 
   for (const r of rows) {
     console.log('------------------------------------------------------------');
@@ -46,8 +76,19 @@ async function listar() {
     if (r.details) console.log(`Detalhes: ${r.details}`);
     console.log(`Texto: ${r.review_text || '(sem texto)'}`);
   }
-  console.log('------------------------------------------------------------');
-  console.log(`${rows.length} review(s) com denúncias em aberto.`);
+  if (rows.length > 0) {
+    console.log('------------------------------------------------------------');
+    console.log(`${rows.length} review(s) com denúncias em aberto.`);
+  }
+}
+
+async function arquivarUsuario(id) {
+  const r = await pool.query(
+    `UPDATE review_reports SET resolved = true
+     WHERE kind = 'user' AND reported_user_id = $1 AND resolved = false`,
+    [id]
+  );
+  console.log(`${r.rowCount} denúncia(s) contra o usuário ${id} marcadas como analisadas.`);
 }
 
 function parseId(value) {
@@ -114,8 +155,9 @@ async function main() {
   if (command === 'listar') await listar();
   else if (command === 'restaurar') await restaurar(parseId(arg));
   else if (command === 'apagar') await apagar(parseId(arg));
+  else if (command === 'arquivar-usuario') await arquivarUsuario(parseId(arg));
   else {
-    console.log('Uso: node scripts/moderar.js listar | restaurar <id> | apagar <id>');
+    console.log('Uso: node scripts/moderar.js listar | restaurar <id> | apagar <id> | arquivar-usuario <id>');
     process.exitCode = 1;
   }
 }
