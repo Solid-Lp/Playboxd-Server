@@ -70,6 +70,8 @@ const emailLimiter = limiter(60, 5);
 const codeLimiter = limiter(15, 15);
 // Por usuário (usar depois do authMiddleware); protege a cota da OpenAI
 const writeLimiter = limiter(60, 20, (req) => `user:${req.userId}`);
+// Por usuário: denúncias geram e-mail, então têm limite próprio
+const reportLimiter = limiter(60, 10, (req) => `report:${req.userId}`);
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -209,6 +211,39 @@ async function authMiddleware(req, res, next) {
 
   req.userId = decoded.id;
   next();
+}
+
+// Rotas públicas (reviews da Home e do jogo) não exigem login, mas, se o app
+// mandar o token, usamos o id para esconder quem o usuário bloqueou.
+function optionalUserId(req) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return null;
+  try {
+    const id = Number(jwt.verify(token, process.env.JWT_SECRET).id);
+    return Number.isInteger(id) ? id : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Esconde reviews de quem bloqueou o usuário ou foi bloqueado por ele (os dois
+// lados). `me` é o número do parâmetro com o id do usuário (pode ser NULL).
+function notBlockedSql(me, authorColumn = 'r.user_id') {
+  return `($${me}::int IS NULL OR NOT EXISTS (
+    SELECT 1 FROM user_blocks b
+    WHERE (b.blocker_id = $${me} AND b.blocked_id = ${authorColumn})
+       OR (b.blocker_id = ${authorColumn} AND b.blocked_id = $${me})
+  ))`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 
@@ -773,10 +808,26 @@ app.get('/users/:id/profile', authMiddleware, async (req, res) => {
     }
 
     const isMe = id === req.userId;
-    const profile = { ...user, is_me: isMe };
 
-    // Perfil privado de outra pessoa: só nome e avatar
-    if (!user.profile_public && !isMe) {
+    // Bloqueio: quem foi bloqueado não encontra o perfil de quem bloqueou;
+    // quem bloqueou vê só nome e avatar, com a opção de desbloquear
+    let blockedByMe = false;
+    if (!isMe) {
+      const blocks = await pool.query(
+        `SELECT blocker_id FROM user_blocks
+         WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)`,
+        [req.userId, id]
+      );
+      if (blocks.rows.some((b) => b.blocker_id === id)) {
+        return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
+      }
+      blockedByMe = blocks.rows.length > 0;
+    }
+
+    const profile = { ...user, is_me: isMe, blocked: blockedByMe };
+
+    // Perfil privado de outra pessoa (ou bloqueado): só nome e avatar
+    if ((!user.profile_public || blockedByMe) && !isMe) {
       return res.json({ success: true, data: profile });
     }
 
@@ -789,11 +840,12 @@ app.get('/users/:id/profile', authMiddleware, async (req, res) => {
         [id]
       ),
       pool.query(
-        `SELECT game_id, game_name, cover_url, rating, review_text, created_at
+        // Reviews ocultas por denúncias só aparecem para o próprio autor
+        `SELECT game_id, game_name, cover_url, rating, review_text, created_at, hidden
          FROM reviews
-         WHERE user_id = $1
+         WHERE user_id = $1 AND (hidden = false OR $2)
          ORDER BY created_at DESC`,
-        [id]
+        [id, isMe]
       ),
     ]);
 
@@ -1309,13 +1361,18 @@ app.get('/reviews/popular', async (req, res) => {
 
   try {
 
+    const me = optionalUserId(req);
+
     const result = await pool.query(
       `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at,
-              u.id AS user_id, u.username, u.avatar_color
+              u.id AS user_id, u.username, u.avatar_color,
+              COALESCE(r.user_id = $1, false) AS is_mine
        FROM reviews r
        JOIN users u ON u.id = r.user_id
+       WHERE r.hidden = false AND ${notBlockedSql(1)}
        ORDER BY r.created_at DESC
-       LIMIT 10`
+       LIMIT 10`,
+      [me]
     );
 
     res.json({ success: true, data: result.rows });
@@ -1451,6 +1508,236 @@ app.delete('/reviews/:game_id', authMiddleware, async (req, res) => {
   }
 });
 
+
+// =========================
+// DENÚNCIAS DE REVIEWS (exigidas pela Google Play para conteúdo de usuários)
+// =========================
+
+const REPORT_REASONS = {
+  offensive: 'Ofensivo ou discriminatório',
+  harassment: 'Assédio ou ameaça',
+  sexual: 'Conteúdo sexual',
+  spam: 'Spam ou propaganda',
+  spoiler: 'Spoiler sem aviso',
+  other: 'Outro motivo',
+};
+const REPORT_DETAILS_MAX_LENGTH = 500;
+// Denúncias de pessoas diferentes (ainda não analisadas) que ocultam a review
+const REPORTS_TO_HIDE = 3;
+
+// Avisa a moderação por e-mail. Falhar aqui não pode impedir a denúncia.
+async function notifyReport({ review, reporter, reason, details, reportCount, hidden }) {
+  const to = process.env.REPORTS_EMAIL || process.env.CONTACT_EMAIL;
+  if (!to) {
+    console.log(`Denúncia registrada na review ${review.id} (defina REPORTS_EMAIL para receber por e-mail)`);
+    return;
+  }
+
+  const lines = [
+    ['Jogo', review.game_name],
+    ['Autor da review', `${review.author_username} (id ${review.user_id})`],
+    ['Nota', `${review.rating} de 5`],
+    ['Texto', review.review_text || '(sem texto)'],
+    ['Motivo', REPORT_REASONS[reason]],
+    ['Detalhes', details || '(nenhum)'],
+    ['Denunciada por', `${reporter.username} (id ${reporter.id})`],
+    ['Denúncias em aberto', String(reportCount)],
+    ['Situação', hidden ? `OCULTA automaticamente (${REPORTS_TO_HIDE}+ denúncias)` : 'Visível'],
+    ['ID da review', String(review.id)],
+  ];
+
+  const text = lines.map(([k, v]) => `${k}: ${v}`).join('\n')
+    + '\n\nPara analisar: node scripts/moderar.js listar (na pasta backend/backend).';
+  const html = `<h2>Nova denúncia no Playboxd</h2><table cellpadding="6">${
+    lines.map(([k, v]) => `<tr><td><b>${escapeHtml(k)}</b></td><td>${escapeHtml(v)}</td></tr>`).join('')
+  }</table><p>Para analisar: <code>node scripts/moderar.js listar</code> (na pasta backend/backend).</p>`;
+
+  try {
+    await sendEmail({
+      to,
+      toName: 'Moderação Playboxd',
+      subject: `${hidden ? '[OCULTA] ' : ''}Denúncia: review de ${review.author_username} em ${review.game_name}`,
+      text,
+      html,
+    });
+  } catch (err) {
+    console.log('Erro ao enviar e-mail de denúncia:', err.response?.data || err.message);
+  }
+}
+
+app.post('/reviews/:id/report', authMiddleware, reportLimiter, async (req, res) => {
+
+  try {
+
+    const reviewId = Number(req.params.id);
+    if (!Number.isInteger(reviewId) || reviewId <= 0) {
+      return res.status(400).json({ success: false, message: 'Review inválida' });
+    }
+
+    const reason = String(req.body.reason ?? '');
+    if (!REPORT_REASONS[reason]) {
+      return res.status(400).json({ success: false, message: 'Escolha o motivo da denúncia' });
+    }
+
+    const details = String(req.body.details ?? '').trim();
+    if (details.length > REPORT_DETAILS_MAX_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        message: `Os detalhes podem ter no máximo ${REPORT_DETAILS_MAX_LENGTH} caracteres`,
+      });
+    }
+
+    const reviewResult = await pool.query(
+      `SELECT r.id, r.user_id, r.game_name, r.rating, r.review_text, r.hidden,
+              u.username AS author_username
+       FROM reviews r
+       JOIN users u ON u.id = r.user_id
+       WHERE r.id = $1`,
+      [reviewId]
+    );
+    const review = reviewResult.rows[0];
+    if (!review) {
+      return res.status(404).json({ success: false, message: 'Review não encontrada' });
+    }
+    if (review.user_id === req.userId) {
+      return res.status(400).json({ success: false, message: 'Você não pode denunciar a sua própria review' });
+    }
+
+    const client = await pool.connect();
+    let reportCount;
+    let hidden = review.hidden;
+    try {
+      await client.query('BEGIN');
+
+      // Guarda uma cópia do texto: o autor pode editar ou apagar depois
+      const inserted = await client.query(
+        `INSERT INTO review_reports (review_id, reporter_id, reported_user_id, reason, details, review_text_snapshot)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (review_id, reporter_id) DO NOTHING
+         RETURNING id`,
+        [review.id, req.userId, review.user_id, reason, details || null, review.review_text]
+      );
+      if (inserted.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, message: 'Você já denunciou esta review' });
+      }
+
+      const count = await client.query(
+        `SELECT COUNT(DISTINCT reporter_id)::int AS n
+         FROM review_reports
+         WHERE review_id = $1 AND resolved = false`,
+        [review.id]
+      );
+      reportCount = count.rows[0].n;
+
+      if (!hidden && reportCount >= REPORTS_TO_HIDE) {
+        await client.query('UPDATE reviews SET hidden = true WHERE id = $1', [review.id]);
+        hidden = true;
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    const reporter = (await pool.query('SELECT id, username FROM users WHERE id = $1', [req.userId])).rows[0];
+    notifyReport({ review, reporter, reason, details, reportCount, hidden });
+
+    res.json({
+      success: true,
+      message: 'Denúncia enviada. Obrigado por ajudar a manter a comunidade segura!',
+      hidden,
+    });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+
+// =========================
+// BLOQUEIO DE USUÁRIOS
+// =========================
+
+app.get('/blocks', authMiddleware, async (req, res) => {
+
+  try {
+
+    const result = await pool.query(
+      `SELECT u.id, u.username, u.avatar_color, b.created_at
+       FROM user_blocks b
+       JOIN users u ON u.id = b.blocked_id
+       WHERE b.blocker_id = $1
+       ORDER BY b.created_at DESC`,
+      [req.userId]
+    );
+
+    res.json({ success: true, data: result.rows });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.post('/users/:id/block', authMiddleware, writeLimiter, async (req, res) => {
+
+  try {
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Usuário inválido' });
+    }
+    if (id === req.userId) {
+      return res.status(400).json({ success: false, message: 'Você não pode bloquear a si mesmo' });
+    }
+
+    const exists = await pool.query('SELECT 1 FROM users WHERE id = $1', [id]);
+    if (exists.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado' });
+    }
+
+    await pool.query(
+      `INSERT INTO user_blocks (blocker_id, blocked_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [req.userId, id]
+    );
+
+    res.json({ success: true, message: 'Usuário bloqueado' });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+app.delete('/users/:id/block', authMiddleware, writeLimiter, async (req, res) => {
+
+  try {
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Usuário inválido' });
+    }
+
+    await pool.query(
+      'DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2',
+      [req.userId, id]
+    );
+
+    res.json({ success: true, message: 'Usuário desbloqueado' });
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // Review do usuário logado para um jogo (null se ainda não avaliou)
 app.get('/my-reviews/:game_id', authMiddleware, async (req, res) => {
 
@@ -1572,18 +1859,27 @@ app.get('/reviews/:game_id', async (req, res) => {
 
   try {
 
-    const { game_id } = req.params;
+    const gameId = Number(req.params.game_id);
+    if (!Number.isInteger(gameId) || gameId <= 0) {
+      return res.status(400).json({ success: false, message: 'Jogo inválido' });
+    }
 
+    const me = optionalUserId(req);
+
+    // Review oculta por denúncias: só o autor continua vendo (com o aviso)
     const result = await pool.query(
       `SELECT r.id, r.game_id, r.game_name, r.cover_url, r.rating, r.review_text, r.created_at,
-              u.id AS user_id, u.username, u.avatar_color, l.status AS library_status
+              r.hidden, u.id AS user_id, u.username, u.avatar_color, l.status AS library_status,
+              COALESCE(r.user_id = $2, false) AS is_mine
        FROM reviews r
        JOIN users u ON u.id = r.user_id
        LEFT JOIN library l ON l.user_id = r.user_id AND l.game_id = r.game_id
        WHERE r.game_id = $1
+         AND (r.hidden = false OR r.user_id = $2)
+         AND ${notBlockedSql(2)}
        ORDER BY r.created_at DESC
        LIMIT 10`,
-      [game_id]
+      [gameId, me]
     );
 
     res.json({ success: true, data: result.rows });
@@ -1661,6 +1957,7 @@ app.get('/privacy', (req, res) => {
   <li>Reviews e notas que você publica.</li>
   <li>Cor do avatar e a opção de perfil público ou privado.</li>
   <li>Data em que você aceitou os Termos de Uso e esta Política, ao criar a conta.</li>
+  <li>Denúncias que você faz (review denunciada, motivo e detalhes que escrever) e os usuários que você bloqueia.</li>
 </ul>
 
 <h2>Uso dos dados</h2>
@@ -1681,8 +1978,9 @@ app.get('/privacy', (req, res) => {
 <p>Alguns desses serviços ficam fora do Brasil, então seus dados podem ser transferidos e tratados em outros países, com medidas de segurança adequadas.</p>
 <p>As informações dos jogos (capas, notas, descrições) vêm da IGDB, e nenhuma informação pessoal é enviada a ela.</p>
 
-<h2>Moderação automática</h2>
+<h2>Moderação</h2>
 <p>Nomes de usuário e reviews passam por filtros automáticos. Conteúdo que viole os <a href="/terms">Termos de Uso</a> pode ser recusado no momento da publicação.</p>
+<p>Quando você denuncia uma review, a moderação recebe a review, o nome de quem a escreveu, o motivo e o seu nome de usuário, para poder analisar o caso. Quem foi denunciado não fica sabendo quem fez a denúncia. Os bloqueios são privados: o usuário bloqueado não é avisado.</p>
 
 <h2>Segurança</h2>
 <p>A comunicação entre o app e o servidor é feita por HTTPS.</p>
@@ -1693,7 +1991,7 @@ app.get('/privacy', (req, res) => {
 <h2>Segurança infantil</h2>
 <p>Veja nossos <a href="/child-safety">padrões contra abuso e exploração sexual infantil</a>.</p>
 
-<p><em>Última atualização: 28/11/2026.</em></p>
+<p><em>Última atualização: 05/12/2026.</em></p>
 `));
 });
 
@@ -1722,8 +2020,10 @@ app.get('/terms', (req, res) => {
 <h2>3. Moderação</h2>
 <ul>
   <li>Nomes de usuário e reviews passam por filtros automáticos e podem ser recusados se violarem estas regras.</li>
+  <li><strong>Denúncias:</strong> você pode denunciar qualquer review pelo menu <strong>⋮</strong> ao lado dela. Toda denúncia é analisada pela moderação, e uma review denunciada por várias pessoas fica oculta até a análise.</li>
+  <li><strong>Bloqueio:</strong> você pode bloquear um usuário pelo menu da review ou pelo perfil dele. Vocês deixam de ver as reviews e o perfil um do outro. Para desbloquear, use <em>Configurações → Usuários bloqueados</em>.</li>
   <li>Podemos remover conteúdo e suspender ou excluir contas que desrespeitem os termos, sem aviso prévio nos casos graves.</li>
-  <li>Se encontrar algo que viole as regras${CONTACT_EMAIL ? `, avise pelo e-mail <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>` : ', avise pelo contato informado na página do app na Google Play'}.</li>
+  <li>Você também pode avisar sobre algo que viole as regras${CONTACT_EMAIL ? ` pelo e-mail <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>` : ' pelo contato informado na página do app na Google Play'}.</li>
 </ul>
 
 <h2>4. Seu conteúdo</h2>
@@ -1746,7 +2046,7 @@ app.get('/terms', (req, res) => {
 
 <p>Estes termos seguem as leis do Brasil.</p>
 
-<p><em>Última atualização: 28/11/2026.</em></p>
+<p><em>Última atualização: 05/12/2026.</em></p>
 `));
 });
 
@@ -1771,6 +2071,7 @@ app.get('/child-safety', (req, res) => {
 </ul>
 
 <h2>Como denunciar</h2>
+<p>No app, toque no menu <strong>⋮</strong> ao lado da review e escolha <strong>Denunciar review</strong>. A moderação é avisada na hora, e você também pode bloquear o usuário.</p>
 <p>Se você encontrar no Playboxd qualquer conteúdo ou comportamento que coloque crianças em risco, denuncie imediatamente${CONTACT_EMAIL ? ` pelo e-mail <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>` : ' pelo contato informado na página do app na Google Play'}, informando o nome do usuário e, se possível, o jogo e a review em questão. Todas as denúncias são analisadas com prioridade.</p>
 <p>Você também pode denunciar diretamente à <a href="https://new.safernet.org.br/denuncie">SaferNet Brasil</a> ou ligar para o Disque 100 (Direitos Humanos).</p>
 `));
@@ -1806,6 +2107,7 @@ app.get('/top-rated', async (req, res) => {
         ROUND(AVG(rating)::numeric, 1) AS avg_rating,
         COUNT(*) AS review_count
        FROM reviews
+       WHERE hidden = false
        GROUP BY game_id, game_name, cover_url
        HAVING COUNT(*) >= 1
        ORDER BY avg_rating DESC, review_count DESC

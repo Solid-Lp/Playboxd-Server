@@ -5,10 +5,12 @@ import 'package:http/http.dart' as http;
 
 import '../services/api_service.dart';
 import '../services/app_settings.dart';
+import '../services/moderation_service.dart';
 import '../services/review_events.dart';
 import '../services/session_store.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/refresh_error.dart';
+import '../widgets/review_actions.dart';
 import '../widgets/user_avatar.dart';
 import 'game_details_screen.dart';
 import 'my_reviews_screen.dart';
@@ -94,6 +96,22 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       _profile != null ? _profile!['avatar_color'] : widget.avatarColor;
   bool get _isMe => _profile?['is_me'] == true;
   bool get _isPublic => _profile?['profile_public'] != false;
+  // Você bloqueou este jogador: o servidor manda só nome e avatar
+  bool get _blocked => _profile?['blocked'] == true;
+
+  Future<void> _block() async {
+    await confirmAndBlock(context, userId: widget.userId, username: _username);
+  }
+
+  Future<void> _unblock() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ModerationService.unblockUser(widget.userId);
+    messenger.showSnackBar(
+      SnackBar(content: Text(result.ok ? '$_username foi desbloqueado.' : result.message)),
+    );
+    // Recarrega este perfil e as listas de reviews
+    if (result.ok) ReviewEvents().changed();
+  }
   // Perfil privado de outra pessoa: o servidor não manda biblioteca nem reviews
   bool get _hidden => _profile != null && _profile!['library'] == null;
 
@@ -168,14 +186,44 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
             child: Icon(Icons.arrow_back, color: _settings.textColor, size: 24),
           ),
           const SizedBox(width: 16),
-          Text(
-            _isMe ? 'Seu perfil público' : 'Perfil',
-            style: TextStyle(
-              color: _settings.accentColor,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
+          Expanded(
+            child: Text(
+              _isMe ? 'Seu perfil público' : 'Perfil',
+              style: TextStyle(
+                color: _settings.accentColor,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
+          if (_profile != null && !_isMe)
+            PopupMenuButton<String>(
+              tooltip: 'Mais opções',
+              color: _settings.cardColor,
+              icon: Icon(Icons.more_vert, color: _settings.textColor),
+              onSelected: (value) => value == 'block' ? _block() : _unblock(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: _blocked ? 'unblock' : 'block',
+                  child: Row(
+                    children: [
+                      Icon(
+                        _blocked ? Icons.lock_open : Icons.block,
+                        size: 18,
+                        color: _blocked ? _settings.textColor : const Color(0xFFFF4A4A),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _blocked ? 'Desbloquear $_username' : 'Bloquear $_username',
+                        style: TextStyle(
+                          color: _blocked ? _settings.textColor : const Color(0xFFFF4A4A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -267,6 +315,21 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     }
     if (_error != null && _profile == null) {
       return [_message(Icons.error_outline, _error!)];
+    }
+    if (_blocked) {
+      return [
+        _message(Icons.block, 'Você bloqueou $_username. Vocês não veem as reviews e o perfil um do outro.'),
+        Center(
+          child: TextButton.icon(
+            onPressed: _unblock,
+            icon: Icon(Icons.lock_open, color: _settings.accentColor),
+            label: Text(
+              'Desbloquear',
+              style: TextStyle(color: _settings.accentColor, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+      ];
     }
     if (_hidden) {
       return [_message(Icons.lock_outline, 'Este perfil é privado')];

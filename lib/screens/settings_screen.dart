@@ -10,6 +10,7 @@ import '../services/session_store.dart';
 import '../services/app_settings.dart';
 import '../services/current_user.dart';
 import '../widgets/user_avatar.dart';
+import 'blocked_users_screen.dart';
 import 'choose_avatar_screen.dart';
 import 'choose_username_screen.dart';
 
@@ -179,6 +180,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
 
+                        const SizedBox(height: 12),
+
+                        _buildBlockedUsersTile(
+                          cardColor: card,
+                          textColor: text,
+                          mutedColor: muted,
+                          borderColor: border,
+                          accentColor: accent,
+                        ),
+
                         const SizedBox(height: 32),
 
                         // Seção Acessibilidade
@@ -298,6 +309,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _username,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: mutedColor, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: mutedColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlockedUsersTile({
+    required Color cardColor,
+    required Color textColor,
+    required Color mutedColor,
+    required Color borderColor,
+    required Color accentColor,
+  }) {
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const BlockedUsersScreen()),
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.block, color: accentColor, size: 20),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Usuários bloqueados',
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Veja quem você bloqueou e desbloqueie',
                     style: TextStyle(color: mutedColor, fontSize: 12),
                   ),
                 ],

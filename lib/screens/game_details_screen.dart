@@ -5,7 +5,10 @@ import 'package:http/http.dart' as http;
 
 import '../services/api_service.dart';
 import '../services/app_settings.dart';
+import '../services/moderation_service.dart';
+import '../services/review_events.dart';
 import '../widgets/game_details_header.dart';
+import '../widgets/review_actions.dart';
 import '../widgets/refresh_error.dart';
 import '../widgets/review_card_large.dart';
 import '../screens/write_review_screen.dart';
@@ -45,7 +48,17 @@ class _GameDetailsScreenState extends State<GameDetailsScreen> {
     _loadReviews();
     // Aberto com dados parciais (Popular Reviews, Favoritos): busca o jogo completo
     if (widget.game['cover'] == null) _loadFullGame();
+    // Bloqueio ou review ocultada por denúncia: recarrega as reviews
+    ReviewEvents().addListener(_onReviewsChanged);
   }
+
+  @override
+  void dispose() {
+    ReviewEvents().removeListener(_onReviewsChanged);
+    super.dispose();
+  }
+
+  void _onReviewsChanged() => _loadReviews();
 
   // Retornam false quando não conseguem falar com o servidor
   Future<bool> _loadFullGame() async {
@@ -67,8 +80,10 @@ class _GameDetailsScreenState extends State<GameDetailsScreen> {
   Future<bool> _loadReviews() async {
     try {
       final gameId = widget.game['id'].toString();
+      // Com o token, o servidor esconde as reviews de usuários bloqueados
       final res = await http.get(
         Uri.parse('${ApiService.baseUrl}/reviews/$gameId'),
+        headers: await ModerationService.authHeaders(),
       );
       final data = jsonDecode(res.body);
       if (!mounted) return true;
@@ -375,6 +390,15 @@ class _GameDetailsScreenState extends State<GameDetailsScreen> {
           rating: double.tryParse(r['rating'].toString()) ?? 0,
           libraryStatus: r['library_status']?.toString(),
           avatarColor: r['avatar_color']?.toString(),
+          hidden: r['hidden'] == true,
+          onMoreTap: r['user_id'] is int && r['is_mine'] != true
+              ? () => showReviewActions(
+                    context,
+                    reviewId: r['id'] is int ? r['id'] : null,
+                    userId: r['user_id'],
+                    username: (r['username'] ?? '').toString(),
+                  )
+              : null,
           onUserTap: r['user_id'] is int
                 ? () => Navigator.push(
                       context,

@@ -19,6 +19,9 @@ class ReviewCard extends StatelessWidget {
   // Toque no avatar ou no nome: abre o perfil de quem escreveu
   final VoidCallback? onUserTap;
 
+  // Menu "⋮" (denunciar / bloquear); null esconde o botão (ex.: a própria review)
+  final VoidCallback? onMoreTap;
+
   const ReviewCard({
     super.key,
 
@@ -35,6 +38,8 @@ class ReviewCard extends StatelessWidget {
     this.onTap,
 
     this.onUserTap,
+
+    this.onMoreTap,
   });
 
   @override
@@ -60,39 +65,59 @@ class ReviewCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
-          GestureDetector(
-            onTap: onUserTap ?? onTap,
-            child: Row(
+          Row(
             children: [
-              UserAvatar(username: user, colorKey: avatarColor),
-
-              const SizedBox(width: 12),
-
               Expanded(
-                child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                child: GestureDetector(
+                  onTap: onUserTap ?? onTap,
+                  child: Row(
+                    children: [
+                      UserAvatar(username: user, colorKey: avatarColor),
 
-                children: [
-                  Text(
-                    user,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
+                      const SizedBox(width: 12),
+
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+
+                          children: [
+                            Text(
+                              user,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+
+                            Text(
+                              '⭐ $rating',
+
+                              style: TextStyle(color: Colors.white.withOpacity(0.7)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-
-                  Text(
-                    '⭐ $rating',
-
-                    style: TextStyle(color: Colors.white.withOpacity(0.7)),
-                  ),
-                ],
                 ),
               ),
+
+              if (onMoreTap != null)
+                IconButton(
+                  onPressed: onMoreTap,
+                  tooltip: 'Denunciar ou bloquear',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  icon: Icon(
+                    Icons.more_vert,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    size: 20,
+                  ),
+                ),
             ],
-            ),
           ),
 
           const SizedBox(height: 20),

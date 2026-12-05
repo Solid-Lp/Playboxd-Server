@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS reviews (
   created_at   TIMESTAMP DEFAULT NOW(),
   cover_url    TEXT,
   review_text  TEXT,
+  -- true: oculta após denúncias de várias pessoas, até a moderação analisar
+  hidden       BOOLEAN NOT NULL DEFAULT false,
   -- Uma review por usuário em cada jogo, com nota de 1 a 5
   CONSTRAINT reviews_user_game_unique UNIQUE (user_id, game_id),
   CONSTRAINT reviews_rating_range CHECK (rating BETWEEN 1 AND 5)
@@ -128,7 +130,50 @@ BEGIN
   END IF;
 END $$;
 
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
+
 CREATE INDEX IF NOT EXISTS idx_reviews_user_id ON reviews (user_id);
+
+
+-- -------------------------------------------------------------
+-- Denúncias de reviews
+-- -------------------------------------------------------------
+-- Uma denúncia por pessoa em cada review. Com 3 denúncias em aberto de
+-- pessoas diferentes, a review fica oculta (reviews.hidden) até a análise.
+CREATE TABLE IF NOT EXISTS review_reports (
+  id                    SERIAL PRIMARY KEY,
+  -- NULL quando o autor apagou a review depois da denúncia (o registro fica)
+  review_id             INTEGER REFERENCES reviews(id) ON DELETE SET NULL,
+  reporter_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reported_user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  -- 'offensive' | 'harassment' | 'sexual' | 'spam' | 'spoiler' | 'other'
+  reason                TEXT NOT NULL,
+  details               TEXT,
+  -- Cópia do texto no momento da denúncia (o autor pode editar depois)
+  review_text_snapshot  TEXT,
+  -- true: já analisada pela moderação (não conta mais para ocultar)
+  resolved              BOOLEAN NOT NULL DEFAULT false,
+  created_at            TIMESTAMP NOT NULL DEFAULT NOW(),
+  CONSTRAINT review_reports_unique UNIQUE (review_id, reporter_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_reports_review ON review_reports (review_id);
+
+
+-- -------------------------------------------------------------
+-- Bloqueios entre usuários
+-- -------------------------------------------------------------
+-- Quem bloqueia e quem foi bloqueado deixam de ver as reviews e o perfil
+-- um do outro.
+CREATE TABLE IF NOT EXISTS user_blocks (
+  blocker_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TIMESTAMP NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (blocker_id, blocked_id),
+  CONSTRAINT user_blocks_not_self CHECK (blocker_id <> blocked_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks (blocked_id);
 
 
 -- -------------------------------------------------------------

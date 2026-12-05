@@ -22,6 +22,12 @@ class ReviewCardLarge extends StatelessWidget {
   // Toque no avatar ou no nome: abre o perfil de quem escreveu
   final VoidCallback? onUserTap;
 
+  // Menu "⋮" (denunciar / bloquear); null esconde o botão (ex.: a própria review)
+  final VoidCallback? onMoreTap;
+
+  // Review do próprio usuário oculta após denúncias: mostra o aviso
+  final bool hidden;
+
   const ReviewCardLarge({
 
     super.key,
@@ -39,6 +45,10 @@ class ReviewCardLarge extends StatelessWidget {
     this.avatarColor,
 
     this.onUserTap,
+
+    this.onMoreTap,
+
+    this.hidden = false,
   });
 
   static const _statusStyles = {
@@ -188,8 +198,45 @@ class ReviewCardLarge extends StatelessWidget {
                       .withOpacity(0.5),
                 ),
               ),
+
+              if (onMoreTap != null)
+                IconButton(
+                  onPressed: onMoreTap,
+                  tooltip: 'Denunciar ou bloquear',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  icon: Icon(
+                    Icons.more_vert,
+                    color: Colors.white.withValues(alpha: 0.6),
+                    size: 20,
+                  ),
+                ),
             ],
           ),
+
+          if (hidden)
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFB020).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFFB020).withValues(alpha: 0.4)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.visibility_off_outlined, color: Color(0xFFFFB020), size: 16),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Oculta para outros jogadores após denúncias. Em análise pela moderação.',
+                      style: TextStyle(color: Color(0xFFFFB020), fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           const SizedBox(height: 16),
 

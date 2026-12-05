@@ -9,7 +9,9 @@ import '../widgets/cover_image.dart';
 import '../services/api_service.dart';
 import '../services/app_settings.dart';
 import '../services/current_user.dart';
+import '../services/moderation_service.dart';
 import '../services/review_events.dart';
+import '../widgets/review_actions.dart';
 import '../widgets/user_avatar.dart';
 
 import '../widgets/game_grid_card.dart';
@@ -87,10 +89,12 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
     try {
+      // Com o token, o servidor esconde as reviews de usuários bloqueados
+      final authHeaders = await ModerationService.authHeaders();
       final responses = await Future.wait([
         http.get(Uri.parse('${ApiService.baseUrl}/popular-games')),
         http.get(Uri.parse('${ApiService.baseUrl}/new-releases')),
-        http.get(Uri.parse('${ApiService.baseUrl}/reviews/popular')),
+        http.get(Uri.parse('${ApiService.baseUrl}/reviews/popular'), headers: authHeaders),
         http.get(Uri.parse('${ApiService.baseUrl}/top-rated')),
         http.get(Uri.parse('${ApiService.baseUrl}/featured-game')),
       ]).timeout(_requestTimeout);
@@ -521,6 +525,14 @@ class _MainScreenState extends State<MainScreen> {
             user: review['username'] ?? '',
             rating: (review['rating'] ?? '0').toString(),
             avatarColor: review['avatar_color']?.toString(),
+            onMoreTap: review['user_id'] is int && review['is_mine'] != true
+                ? () => showReviewActions(
+                      context,
+                      reviewId: review['id'] is int ? review['id'] : null,
+                      userId: review['user_id'],
+                      username: (review['username'] ?? '').toString(),
+                    )
+                : null,
             onUserTap: review['user_id'] is int
                 ? () => Navigator.push(
                       context,
